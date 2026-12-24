@@ -1,0 +1,4 @@
+project_id = "hypwlpjubgkgpybvjlxh"
+
+[functions.manage-users]
+verify_jwt = false
