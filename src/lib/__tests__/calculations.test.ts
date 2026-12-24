@@ -11,7 +11,7 @@ import {
   declineUpdateVersion,
   shouldPromptForRelease,
   snoozeUpdateFor5Days,
-} from '../appUpdater';
+} from '../updatePolicy';
 import type { AttendanceLog, EmpAccountEntry, SalesEntry } from '../../types/domain';
 
 describe('calculations', () => {
