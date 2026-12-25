@@ -1,4 +1,5 @@
--- Incremental migration: improved login resolution, shop picker RPC, and whitespace-normalized matching.
+-- Migration 002: Shop picker RPC, Employee / Shop Manager login mode + silent Super Admin login,
+-- whitespace-normalized matching, and clear diagnostic hints.
 
 create or replace function public.list_shops_for_login()
 returns table (
@@ -48,8 +49,10 @@ declare
   v_shop_status text;
   v_shop_expires timestamptz;
   v_other_role text;
+  v_found_username text;
 begin
-  if p_role = 'super_admin' then
+  -- Silent Super Admin login when Shop Name is blank (or p_role = 'super_admin')
+  if v_norm_shop = '' or p_role = 'super_admin' then
     return query
     select sa.auth_email, sa.role, sa.is_active, 'active'::text, (now() + interval '100 years'), null::text
     from public.staff_accounts sa
@@ -57,48 +60,89 @@ begin
       and regexp_replace(lower(trim(sa.username)), '\s+', ' ', 'g') = v_norm_user
     limit 1;
 
-    if not found then
+    if found then
+      return;
+    end if;
+
+    if p_role = 'super_admin' then
       return query select null::text, null::text, false, null::text, null::timestamptz,
         'Super Admin username not found.'::text;
+      return;
     end if;
+
+    return query select null::text, null::text, false, null::text, null::timestamptz,
+      'Please select or enter your Shop Name / Code.'::text;
     return;
   end if;
 
+  -- Locate shop by normalized name or non-empty code
   select s.id, s.status, s.expires_at
   into v_shop_id, v_shop_status, v_shop_expires
   from public.shops s
   where regexp_replace(lower(trim(s.name)), '\s+', ' ', 'g') = v_norm_shop
-     or regexp_replace(lower(trim(coalesce(s.code, ''))), '\s+', ' ', 'g') = v_norm_shop
+     or (s.code is not null and trim(s.code) <> '' and regexp_replace(lower(trim(s.code)), '\s+', ' ', 'g') = v_norm_shop)
   limit 1;
 
   if v_shop_id is null then
     return query select null::text, null::text, false, null::text, null::timestamptz,
-      format('Shop "%s" not found. Select your shop from the list or check spelling.', trim(coalesce(p_shop_name, '')))::text;
+      format('Shop "%s" not found. Tap your shop from the dropdown or check spelling.', trim(coalesce(p_shop_name, '')))::text;
     return;
   end if;
 
+  -- Match by username within target role group ('manager' covers shop_admin + shop_owner)
   return query
   select sa.auth_email, sa.role, sa.is_active, v_shop_status, v_shop_expires, null::text
   from public.staff_accounts sa
   where sa.shop_id = v_shop_id
-    and sa.role = p_role
+    and (
+      (p_role = 'manager' and sa.role in ('shop_admin', 'shop_owner'))
+      or sa.role = p_role
+    )
     and regexp_replace(lower(trim(sa.username)), '\s+', ' ', 'g') = v_norm_user
   limit 1;
 
-  if not found then
-    select sa.role into v_other_role
+  if found then
+    return;
+  end if;
+
+  -- Fallback: check if user typed their Full Name instead of Username (unique match in that role)
+  if (
+    select count(*)
     from public.staff_accounts sa
     where sa.shop_id = v_shop_id
-      and regexp_replace(lower(trim(sa.username)), '\s+', ' ', 'g') = v_norm_user
+      and ((p_role = 'manager' and sa.role in ('shop_admin', 'shop_owner')) or sa.role = p_role)
+      and regexp_replace(lower(trim(sa.full_name)), '\s+', ' ', 'g') = v_norm_user
+  ) = 1 then
+    return query
+    select sa.auth_email, sa.role, sa.is_active, v_shop_status, v_shop_expires, null::text
+    from public.staff_accounts sa
+    where sa.shop_id = v_shop_id
+      and ((p_role = 'manager' and sa.role in ('shop_admin', 'shop_owner')) or sa.role = p_role)
+      and regexp_replace(lower(trim(sa.full_name)), '\s+', ' ', 'g') = v_norm_user
     limit 1;
+    return;
+  end if;
 
-    if v_other_role is not null then
-      return query select null::text, v_other_role, false, v_shop_status, v_shop_expires,
-        format('Username "%s" is registered as "%s". Please select that User Type.', trim(coalesce(p_username, '')), replace(v_other_role, '_', ' '))::text;
-    else
-      return query select null::text, null::text, false, v_shop_status, v_shop_expires,
-        format('Username "%s" not found in this shop.', trim(coalesce(p_username, '')))::text;
-    end if;
+  -- Diagnostic hint if username exists under a different role in the same shop
+  select sa.role, sa.username into v_other_role, v_found_username
+  from public.staff_accounts sa
+  where sa.shop_id = v_shop_id
+    and (
+      regexp_replace(lower(trim(sa.username)), '\s+', ' ', 'g') = v_norm_user
+      or regexp_replace(lower(trim(sa.full_name)), '\s+', ' ', 'g') = v_norm_user
+    )
+  limit 1;
+
+  if v_other_role is not null then
+    return query select null::text, v_other_role, false, v_shop_status, v_shop_expires,
+      format('"%s" is a %s account. Switch login type to "%s".',
+        v_found_username,
+        case when v_other_role in ('shop_admin', 'shop_owner') then 'Shop Manager' else 'Employee' end,
+        case when v_other_role in ('shop_admin', 'shop_owner') then 'Shop Manager' else 'Employee' end
+      )::text;
+  else
+    return query select null::text, null::text, false, v_shop_status, v_shop_expires,
+      format('Username "%s" not found in this shop.', trim(coalesce(p_username, '')))::text;
   end if;
 end;
 $$;

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Briefcase,
   Building2,
   Eye,
   EyeOff,
@@ -10,10 +11,10 @@ import {
   ShieldCheck,
   Store,
   User,
+  UserCheck,
   UserPlus,
 } from 'lucide-react';
 import { callManageUsers, supabase } from '../lib/supabase';
-import type { UserRole } from '../types/domain';
 
 interface LoginScreenProps {
   onLoginSuccess: () => void;
@@ -27,18 +28,13 @@ interface ShopDirectoryItem {
   expires_at: string;
 }
 
-const ROLE_OPTIONS: { value: UserRole; label: string; hint: string }[] = [
-  { value: 'employee', label: 'Employee', hint: 'Check-in, sales, leave & account' },
-  { value: 'shop_admin', label: 'Shop Admin', hint: 'Manage staff, approvals & accounts' },
-  { value: 'shop_owner', label: 'Shop Owner', hint: 'Full shop management access' },
-  { value: 'super_admin', label: 'Super Admin', hint: 'Manage all shops & licences' },
-];
+type LoginModeRole = 'employee' | 'manager';
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
 
-  // Login state
-  const [role, setRole] = useState<UserRole>('employee');
+  // Login state: only Employee & Shop Manager visible; Super Admin logs in directly without Shop Name
+  const [loginRole, setLoginRole] = useState<LoginModeRole>('employee');
   const [shopName, setShopName] = useState('');
   const [shopsList, setShopsList] = useState<ShopDirectoryItem[]>([]);
   const [showShopSuggestions, setShowShopSuggestions] = useState(false);
@@ -85,10 +81,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     e.preventDefault();
     setError(null);
 
-    if (role !== 'super_admin' && !shopName.trim()) {
-      setError('Please select or enter your Shop Name / Code.');
-      return;
-    }
     if (!username.trim() || !password) {
       setError('Please enter both username and password.');
       return;
@@ -97,8 +89,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     setLoading(true);
     try {
       const { data: resolved, error: resolveErr } = await supabase.rpc('resolve_login_account', {
-        p_role: role,
-        p_shop_name: role === 'super_admin' ? '' : shopName.trim(),
+        p_role: loginRole,
+        p_shop_name: shopName.trim(),
         p_username: username.trim(),
       });
 
@@ -110,7 +102,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       if (!account || !account.auth_email) {
         throw new Error(
           account?.error_hint ||
-            'Account not found. Check user type, shop name, and username.',
+            'Account not found. Check login type, shop name, and username.',
         );
       }
 
@@ -118,12 +110,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         throw new Error('This account has been deactivated. Contact your administrator.');
       }
 
-      if (role !== 'super_admin') {
+      if (account.resolved_role !== 'super_admin') {
         const expired =
           account.shop_status !== 'active' ||
           new Date(account.shop_expires_at).getTime() <= Date.now();
         if (expired) {
-          throw new Error('Shop access has expired. Please contact Super Admin to renew the licence.');
+          throw new Error('Shop access has expired. Please contact support to renew the licence.');
         }
       }
 
@@ -200,11 +192,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           </div>
           <h1 className="text-2xl font-bold tracking-tight">EmpManage</h1>
           <p className="mt-1 text-sm text-brand-100">
-            Multi-Shop Attendance, Khata & Sales Commission
+            Shop Attendance, Khata & Sales Commission
           </p>
         </div>
 
-        <div className="rounded-2xl bg-white p-6 shadow-xl ring-1 ring-slate-200 space-y-4">
+        <div className="rounded-2xl bg-white p-6 shadow-xl ring-1 ring-slate-200 space-y-5">
+          {/* Mode Toggle: Login vs Register Shop */}
           <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
             <button
               type="button"
@@ -212,11 +205,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 setMode('login');
                 setError(null);
               }}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs font-bold transition ${
                 mode === 'login' ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-600'
               }`}
             >
-              <LogIn className="h-3.5 w-3.5" /> Login
+              <LogIn className="h-3.5 w-3.5" /> Sign In
             </button>
             <button
               type="button"
@@ -224,7 +217,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 setMode('register');
                 setError(null);
               }}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs font-bold transition ${
                 mode === 'register' ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-600'
               }`}
             >
@@ -234,75 +227,91 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
 
           {mode === 'login' ? (
             <form onSubmit={handleLogin} className="space-y-4">
+              {/* Only 2 Login Buttons: Employee & Shop Manager */}
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-2">
-                  User Type
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
+                  Login As
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {ROLE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => {
-                        setRole(opt.value);
-                        setError(null);
-                      }}
-                      className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                        role === opt.value
-                          ? 'border-brand-600 bg-brand-50 text-brand-700 ring-1 ring-brand-600'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="text-sm font-semibold">{opt.label}</div>
-                      <div className="text-[11px] text-slate-500 leading-tight mt-0.5">
-                        {opt.hint}
-                      </div>
-                    </button>
-                  ))}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginRole('employee');
+                      setError(null);
+                    }}
+                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-3 text-left transition ${
+                      loginRole === 'employee'
+                        ? 'border-brand-600 bg-brand-50 text-brand-700 ring-1 ring-brand-600'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <UserCheck className="h-5 w-5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-bold leading-tight">Employee</div>
+                      <div className="text-[11px] text-slate-500">Attendance & Sales</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginRole('manager');
+                      setError(null);
+                    }}
+                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-3 text-left transition ${
+                      loginRole === 'manager'
+                        ? 'border-brand-600 bg-brand-50 text-brand-700 ring-1 ring-brand-600'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Briefcase className="h-5 w-5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-bold leading-tight">Shop Manager</div>
+                      <div className="text-[11px] text-slate-500">Owner / Admin</div>
+                    </div>
+                  </button>
                 </div>
               </div>
 
-              {role !== 'super_admin' && (
+              <div className="relative">
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Shop Name / Code
+                </label>
                 <div className="relative">
-                  <label className="block text-sm font-medium text-slate-700 mb-1">
-                    Shop Name / Code
-                  </label>
-                  <div className="relative">
-                    <Building2 className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                    <input
-                      type="text"
-                      value={shopName}
-                      onFocus={() => setShowShopSuggestions(true)}
-                      onBlur={() => setTimeout(() => setShowShopSuggestions(false), 180)}
-                      onChange={(e) => {
-                        setShopName(e.target.value);
-                        setShowShopSuggestions(true);
-                      }}
-                      placeholder="Select or type shop name"
-                      className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                      autoCapitalize="words"
-                    />
-                  </div>
-                  {showShopSuggestions && filteredShops.length > 0 && (
-                    <div className="absolute z-20 mt-1 w-full rounded-xl border border-slate-200 bg-white shadow-lg max-h-44 overflow-y-auto">
-                      {filteredShops.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onMouseDown={() => {
-                            setShopName(s.name);
-                            setShowShopSuggestions(false);
-                          }}
-                          className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-brand-50"
-                        >
-                          <span className="font-semibold text-slate-800">{s.name}</span>
-                          {s.code && <span className="text-[10px] text-slate-500">{s.code}</span>}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <Building2 className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={shopName}
+                    onFocus={() => setShowShopSuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowShopSuggestions(false), 180)}
+                    onChange={(e) => {
+                      setShopName(e.target.value);
+                      setShowShopSuggestions(true);
+                    }}
+                    placeholder="Select or type shop name"
+                    className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                    autoCapitalize="words"
+                  />
                 </div>
-              )}
+                {showShopSuggestions && filteredShops.length > 0 && (
+                  <div className="absolute z-20 mt-1 w-full rounded-xl border border-slate-200 bg-white shadow-lg max-h-44 overflow-y-auto">
+                    {filteredShops.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onMouseDown={() => {
+                          setShopName(s.name);
+                          setShowShopSuggestions(false);
+                        }}
+                        className="flex w-full items-center justify-between px-3 py-2.5 text-left text-xs hover:bg-brand-50"
+                      >
+                        <span className="font-semibold text-slate-800">{s.name}</span>
+                        {s.code && <span className="text-[10px] text-slate-500">{s.code}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Username</label>
@@ -312,7 +321,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder={role === 'super_admin' ? 'sadmin' : 'Enter username'}
+                    placeholder="Enter username"
                     className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                     autoCapitalize="none"
                     autoCorrect="off"
@@ -360,7 +369,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           ) : (
             <form onSubmit={handleRegisterShop} className="space-y-3">
               <div className="rounded-xl bg-brand-50 border border-brand-200 px-3 py-2 text-[11px] text-brand-800">
-                Register your shop to automatically set up your Shop Admin account, employee khata, attendance & sales workspace (30-day starter access).
+                Register your shop to automatically set up your Shop Manager account, employee khata, attendance & sales workspace (30-day starter access).
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -402,7 +411,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                   required
                   value={regFullName}
                   onChange={(e) => setRegFullName(e.target.value)}
-                  placeholder="Owner / Admin Full Name *"
+                  placeholder="Owner / Manager Full Name *"
                   className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
                 />
                 <input

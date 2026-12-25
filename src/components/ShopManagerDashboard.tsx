@@ -388,12 +388,13 @@ export const ShopManagerDashboard: React.FC<ShopManagerDashboardProps> = ({
     setError(null);
     setNotice(null);
     try {
+      const createdUsername = newUsername.trim();
       await callManageUsers('create_staff', {
         shopId: shop.id,
         role: newRole,
-        username: newUsername,
-        fullName: newFullName || newUsername,
-        phone: newPhone || undefined,
+        username: createdUsername,
+        fullName: newFullName.trim() || createdUsername,
+        phone: newPhone.trim() || undefined,
         password: newPassword,
         commissionPct: newCommissionPct || undefined,
       });
@@ -403,7 +404,9 @@ export const ShopManagerDashboard: React.FC<ShopManagerDashboardProps> = ({
       setNewPhone('');
       setNewPassword('');
       setNewCommissionPct('');
-      setNotice('Account created successfully!');
+      setNotice(
+        `Created ${newRole === 'shop_owner' ? 'Shop Manager (Owner)' : 'Employee'}! Login with Shop: "${shop.name}", Username: "${createdUsername}".`,
+      );
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create staff.');

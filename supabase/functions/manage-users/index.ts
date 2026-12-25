@@ -230,6 +230,81 @@ Deno.serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
+    // SUPER ADMIN: Update Shop Details + Optional Shop Admin Credentials
+    // -----------------------------------------------------------------------
+    if (action === 'update_shop_details') {
+      if (caller.role !== 'super_admin') {
+        return jsonResponse({ error: 'Only Super Admin can update shop details.' }, 403);
+      }
+      const shopId = String(payload.shopId ?? '').trim();
+      const name = String(payload.name ?? '').replace(/\s+/g, ' ').trim();
+      const code = payload.code ? String(payload.code).trim() : null;
+      const address = payload.address ? String(payload.address).trim() : null;
+      const defaultCommissionPct = Number(payload.defaultCommissionPct ?? 1);
+      const geofenceRadiusM = Math.max(10, Number(payload.geofenceRadiusM ?? 200));
+      const status = String(payload.status ?? 'active');
+      const expiresAt = String(payload.expiresAt ?? '');
+
+      if (!shopId || !name) {
+        return jsonResponse({ error: 'Shop ID and Shop Name are required.' }, 400);
+      }
+
+      const { data: updatedShop, error: shopUpdErr } = await supabaseAdmin
+        .from('shops')
+        .update({
+          name,
+          code,
+          address,
+          default_commission_pct: defaultCommissionPct,
+          geofence_radius_m: geofenceRadiusM,
+          status,
+          expires_at: expiresAt,
+        })
+        .eq('id', shopId)
+        .select('*')
+        .single();
+
+      if (shopUpdErr) {
+        return jsonResponse({ error: shopUpdErr.message }, 400);
+      }
+
+      if (payload.adminStaffId) {
+        const staffId = String(payload.adminStaffId);
+        const { data: target } = await supabaseAdmin
+          .from('staff_accounts')
+          .select('id, auth_user_id')
+          .eq('id', staffId)
+          .maybeSingle();
+
+        if (target) {
+          const staffUpdates: Record<string, unknown> = {};
+          if (payload.adminUsername) {
+            staffUpdates.username = String(payload.adminUsername).trim();
+          }
+          if (typeof payload.mustChangePassword === 'boolean') {
+            staffUpdates.must_change_password = payload.mustChangePassword;
+          }
+          if (payload.newPassword && String(payload.newPassword).length >= 6) {
+            const { error: pwErr } = await supabaseAdmin.auth.admin.updateUserById(
+              target.auth_user_id,
+              { password: String(payload.newPassword) },
+            );
+            if (pwErr) return jsonResponse({ error: pwErr.message }, 400);
+          }
+          if (Object.keys(staffUpdates).length > 0) {
+            const { error: stErr } = await supabaseAdmin
+              .from('staff_accounts')
+              .update(staffUpdates)
+              .eq('id', target.id);
+            if (stErr) return jsonResponse({ error: stErr.message }, 400);
+          }
+        }
+      }
+
+      return jsonResponse({ shop: updatedShop });
+    }
+
+    // -----------------------------------------------------------------------
     // SUPER ADMIN: Update Shop Admin credentials / force password update popup
     // -----------------------------------------------------------------------
     if (action === 'update_shop_credentials') {

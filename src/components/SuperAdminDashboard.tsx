@@ -48,6 +48,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   // View & Edit Full Shop Details Modal
   const [viewShop, setViewShop] = useState<Shop | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editCode, setEditCode] = useState('');
   const [editAddress, setEditAddress] = useState('');
@@ -123,6 +124,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   const openShopDetails = (shop: Shop) => {
     const primaryAdmin = (staffByShop[shop.id] || []).find((a) => a.role === 'shop_admin') || null;
+    setModalError(null);
     setViewShop(shop);
     setEditName(shop.name);
     setEditCode(shop.code || '');
@@ -142,38 +144,30 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     if (!viewShop) return;
     setBusyMsg('Saving shop details...');
     setError(null);
+    setModalError(null);
     setNotice(null);
     try {
       const expiresIso = new Date(`${editExpiryDate}T23:59:59Z`).toISOString();
-      const { error: shopUpdErr } = await supabase
-        .from('shops')
-        .update({
-          name: editName.trim(),
-          code: editCode.trim() || null,
-          address: editAddress.trim() || null,
-          default_commission_pct: Number(editCommission) || 1,
-          geofence_radius_m: Math.max(10, Number(editGeofence) || 200),
-          status: editStatus,
-          expires_at: expiresIso,
-        })
-        .eq('id', viewShop.id);
-
-      if (shopUpdErr) throw shopUpdErr;
-
-      if (editAdminId) {
-        await callManageUsers('update_shop_credentials', {
-          staffId: editAdminId,
-          username: editAdminUsername.trim() || undefined,
-          newPassword: editAdminPassword || undefined,
-          mustChangePassword: editForcePopup,
-        });
-      }
+      await callManageUsers('update_shop_details', {
+        shopId: viewShop.id,
+        name: editName.trim(),
+        code: editCode.trim() || null,
+        address: editAddress.trim() || null,
+        defaultCommissionPct: Number(editCommission) || 1,
+        geofenceRadiusM: Math.max(10, Number(editGeofence) || 200),
+        status: editStatus,
+        expiresAt: expiresIso,
+        adminStaffId: editAdminId,
+        adminUsername: editAdminUsername.trim() || undefined,
+        newPassword: editAdminPassword || undefined,
+        mustChangePassword: editForcePopup,
+      });
 
       setViewShop(null);
       setNotice(`Updated "${editName.trim()}" successfully.`);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update shop details.');
+      setModalError(err instanceof Error ? err.message : 'Failed to update shop details.');
     } finally {
       setBusyMsg(null);
     }
@@ -931,6 +925,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </div>
               )}
             </div>
+
+            {modalError && (
+              <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                {modalError}
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-2 pt-1">
               <button
