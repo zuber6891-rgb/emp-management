@@ -89,6 +89,14 @@ export const App: React.FC = () => {
       }
     };
     void checkUpdates();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkUpdates();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
   const handleLogout = async () => {
