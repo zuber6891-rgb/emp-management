@@ -38,6 +38,100 @@ Deno.serve(async (req) => {
       auth: { persistSession: false },
     });
 
+    const payload = await req.json();
+    const action = String(payload?.action ?? '');
+
+    // -----------------------------------------------------------------------
+    // PUBLIC: Self-register a new Shop + Shop Admin account from Login Page
+    // -----------------------------------------------------------------------
+    if (action === 'register_shop') {
+      const shopName = String(payload.shopName ?? '').replace(/\s+/g, ' ').trim();
+      const shopCode = payload.shopCode ? String(payload.shopCode).trim() : null;
+      const address = payload.address ? String(payload.address).trim() : null;
+      const adminUsername = String(payload.adminUsername ?? '').trim();
+      const adminFullName = String(payload.adminFullName ?? adminUsername).trim();
+      const phone = payload.phone ? String(payload.phone).trim() : null;
+      const adminPassword = String(payload.adminPassword ?? '');
+
+      if (!shopName || !adminUsername || adminPassword.length < 6) {
+        return jsonResponse(
+          { error: 'Shop name, username, and password (6+ chars) are required.' },
+          400,
+        );
+      }
+
+      const normShopName = shopName.toLowerCase().replace(/\s+/g, ' ').trim();
+      const { data: existingShop } = await supabaseAdmin
+        .from('shops')
+        .select('id, name')
+        .ilike('name_normalized', normShopName)
+        .maybeSingle();
+
+      if (existingShop) {
+        return jsonResponse(
+          { error: `A shop named "${existingShop.name}" already exists. Please login instead.` },
+          400,
+        );
+      }
+
+      const trialDays = 30;
+      const expiresAt = new Date(Date.now() + trialDays * 86400 * 1000).toISOString();
+
+      const { data: shop, error: shopErr } = await supabaseAdmin
+        .from('shops')
+        .insert({
+          name: shopName,
+          code: shopCode || null,
+          address,
+          default_commission_pct: 1.0,
+          status: 'active',
+          expires_at: expiresAt,
+        })
+        .select('*')
+        .single();
+
+      if (shopErr || !shop) {
+        return jsonResponse({ error: shopErr?.message ?? 'Could not register shop.' }, 400);
+      }
+
+      const authEmail = `${slugify(adminUsername)}.${shop.id.slice(0, 8)}.${crypto.randomUUID().slice(0, 6)}@shop.empmanage.app`;
+      const { data: createdAuth, error: authErr } = await supabaseAdmin.auth.admin.createUser({
+        email: authEmail,
+        password: adminPassword,
+        email_confirm: true,
+        app_metadata: { role: 'shop_admin', shop_id: shop.id },
+      });
+
+      if (authErr || !createdAuth.user) {
+        await supabaseAdmin.from('shops').delete().eq('id', shop.id);
+        return jsonResponse({ error: authErr?.message ?? 'Could not create owner account.' }, 400);
+      }
+
+      const { data: adminStaff, error: staffErr } = await supabaseAdmin
+        .from('staff_accounts')
+        .insert({
+          auth_user_id: createdAuth.user.id,
+          auth_email: authEmail,
+          shop_id: shop.id,
+          role: 'shop_admin',
+          username: adminUsername,
+          full_name: adminFullName,
+          phone,
+          is_active: true,
+          must_change_password: false,
+        })
+        .select('*')
+        .single();
+
+      if (staffErr) {
+        await supabaseAdmin.auth.admin.deleteUser(createdAuth.user.id);
+        await supabaseAdmin.from('shops').delete().eq('id', shop.id);
+        return jsonResponse({ error: staffErr.message }, 400);
+      }
+
+      return jsonResponse({ shop, adminStaff, authEmail });
+    }
+
     const authHeader = req.headers.get('Authorization');
     if (!authHeader?.startsWith('Bearer ')) {
       return jsonResponse({ error: 'Missing Authorization header.' }, 401);
@@ -57,9 +151,6 @@ Deno.serve(async (req) => {
     if (callerErr || !caller || !caller.is_active) {
       return jsonResponse({ error: 'Caller account is inactive or not found.' }, 403);
     }
-
-    const payload = await req.json();
-    const action = String(payload?.action ?? '');
 
     // -----------------------------------------------------------------------
     // SUPER ADMIN: Create a new shop + its Shop Admin account
@@ -312,6 +403,54 @@ Deno.serve(async (req) => {
         password: newPassword,
       });
       if (pwErr) return jsonResponse({ error: pwErr.message }, 400);
+      return jsonResponse({ ok: true });
+    }
+
+    // -----------------------------------------------------------------------
+    // SUPER ADMIN: Delete entire shop + all cascaded data + auth users
+    // -----------------------------------------------------------------------
+    if (action === 'delete_shop') {
+      if (caller.role !== 'super_admin') {
+        return jsonResponse({ error: 'Only Super Admin can delete shops.' }, 403);
+      }
+      const targetShopId = String(payload.shopId ?? '').trim();
+      if (!targetShopId) {
+        return jsonResponse({ error: 'shopId is required.' }, 400);
+      }
+
+      const { data: shopStaff } = await supabaseAdmin
+        .from('staff_accounts')
+        .select('id, auth_user_id')
+        .eq('shop_id', targetShopId);
+
+      // Clean up selfie files in storage under <shopId>/
+      const { data: attRows } = await supabaseAdmin
+        .from('attendance_logs')
+        .select('selfie_path')
+        .eq('shop_id', targetShopId)
+        .not('selfie_path', 'is', null);
+
+      const paths = (attRows || [])
+        .map((r) => r.selfie_path)
+        .filter((p): p is string => Boolean(p));
+      if (paths.length > 0) {
+        await supabaseAdmin.storage.from('attendance-selfies').remove(paths);
+      }
+
+      const { error: delShopErr } = await supabaseAdmin
+        .from('shops')
+        .delete()
+        .eq('id', targetShopId);
+      if (delShopErr) {
+        return jsonResponse({ error: delShopErr.message }, 400);
+      }
+
+      for (const st of shopStaff || []) {
+        if (st.auth_user_id) {
+          await supabaseAdmin.auth.admin.deleteUser(st.auth_user_id);
+        }
+      }
+
       return jsonResponse({ ok: true });
     }
 

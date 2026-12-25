@@ -18,20 +18,25 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
 export async function callManageUsers<T = Record<string, unknown>>(
   action: string,
   payload: Record<string, unknown> = {},
+  requireAuth: boolean = true,
 ): Promise<T> {
   const { data: sessionData } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
-  if (!accessToken) {
+  if (requireAuth && !accessToken) {
     throw new Error('You must be signed in to perform this action.');
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: SUPABASE_PUBLISHABLE_KEY,
+  };
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
   }
 
   const response = await fetch(`${SUPABASE_URL}/functions/v1/manage-users`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: SUPABASE_PUBLISHABLE_KEY,
-      Authorization: `Bearer ${accessToken}`,
-    },
+    headers,
     body: JSON.stringify({ action, ...payload }),
   });
 

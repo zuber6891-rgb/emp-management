@@ -2,17 +2,19 @@ import React, { useEffect, useState } from 'react';
 import {
   Building2,
   CalendarPlus,
-  KeyRound,
+  Eye,
   LogOut,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   Sparkles,
+  Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { callManageUsers, supabase } from '../lib/supabase';
-import type { AppReleaseInfo, Shop, StaffAccount } from '../types/domain';
+import type { AppReleaseInfo, Shop, ShopStatus, StaffAccount } from '../types/domain';
 
 interface SuperAdminDashboardProps {
   currentStaff: StaffAccount;
@@ -25,11 +27,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 }) => {
   const [tab, setTab] = useState<'shops' | 'releases'>('shops');
   const [shops, setShops] = useState<Shop[]>([]);
-  const [adminsByShop, setAdminsByShop] = useState<Record<string, StaffAccount[]>>({});
+  const [staffByShop, setStaffByShop] = useState<Record<string, StaffAccount[]>>({});
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Add Shop Form
   const [showAddShop, setShowAddShop] = useState(false);
@@ -43,11 +46,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [adminPassword, setAdminPassword] = useState('');
   const [mustChangePw, setMustChangePw] = useState(false);
 
-  // Update Shop Admin Credentials Modal
-  const [credTarget, setCredTarget] = useState<{ shop: Shop; admin: StaffAccount } | null>(null);
-  const [newAdminUsername, setNewAdminUsername] = useState('');
-  const [newAdminPassword, setNewAdminPassword] = useState('');
-  const [forcePopup, setForcePopup] = useState(true);
+  // View & Edit Full Shop Details Modal
+  const [viewShop, setViewShop] = useState<Shop | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCode, setEditCode] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editCommission, setEditCommission] = useState('1');
+  const [editGeofence, setEditGeofence] = useState('200');
+  const [editStatus, setEditStatus] = useState<ShopStatus>('active');
+  const [editExpiryDate, setEditExpiryDate] = useState('');
+  const [editAdminId, setEditAdminId] = useState<string | null>(null);
+  const [editAdminUsername, setEditAdminUsername] = useState('');
+  const [editAdminPassword, setEditAdminPassword] = useState('');
+  const [editForcePopup, setEditForcePopup] = useState(false);
 
   // Custom extend days modal
   const [extendTarget, setExtendTarget] = useState<Shop | null>(null);
@@ -67,7 +78,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       const [{ data: shopsData, error: sErr }, { data: staffData, error: stErr }, { data: relData }] =
         await Promise.all([
           supabase.from('shops').select('*').order('created_at', { ascending: false }),
-          supabase.from('staff_accounts').select('*').in('role', ['shop_admin', 'shop_owner']),
+          supabase.from('staff_accounts').select('*').not('shop_id', 'is', null).order('role'),
           supabase.from('app_releases').select('*').order('version_code', { ascending: false }),
         ]);
 
@@ -81,7 +92,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         grouped[st.shop_id] = grouped[st.shop_id] || [];
         grouped[st.shop_id].push(st);
       }
-      setAdminsByShop(grouped);
+      setStaffByShop(grouped);
       setReleases(
         ((relData as Array<{
           id: string;
@@ -110,9 +121,68 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     void loadData();
   }, []);
 
+  const openShopDetails = (shop: Shop) => {
+    const primaryAdmin = (staffByShop[shop.id] || []).find((a) => a.role === 'shop_admin') || null;
+    setViewShop(shop);
+    setEditName(shop.name);
+    setEditCode(shop.code || '');
+    setEditAddress(shop.address || '');
+    setEditCommission(String(shop.default_commission_pct));
+    setEditGeofence(String(shop.geofence_radius_m));
+    setEditStatus(shop.status);
+    setEditExpiryDate(shop.expires_at.slice(0, 10));
+    setEditAdminId(primaryAdmin?.id || null);
+    setEditAdminUsername(primaryAdmin?.username || '');
+    setEditAdminPassword('');
+    setEditForcePopup(primaryAdmin?.must_change_password ?? false);
+  };
+
+  const handleSaveShopDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!viewShop) return;
+    setBusyMsg('Saving shop details...');
+    setError(null);
+    setNotice(null);
+    try {
+      const expiresIso = new Date(`${editExpiryDate}T23:59:59Z`).toISOString();
+      const { error: shopUpdErr } = await supabase
+        .from('shops')
+        .update({
+          name: editName.trim(),
+          code: editCode.trim() || null,
+          address: editAddress.trim() || null,
+          default_commission_pct: Number(editCommission) || 1,
+          geofence_radius_m: Math.max(10, Number(editGeofence) || 200),
+          status: editStatus,
+          expires_at: expiresIso,
+        })
+        .eq('id', viewShop.id);
+
+      if (shopUpdErr) throw shopUpdErr;
+
+      if (editAdminId) {
+        await callManageUsers('update_shop_credentials', {
+          staffId: editAdminId,
+          username: editAdminUsername.trim() || undefined,
+          newPassword: editAdminPassword || undefined,
+          mustChangePassword: editForcePopup,
+        });
+      }
+
+      setViewShop(null);
+      setNotice(`Updated "${editName.trim()}" successfully.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update shop details.');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
   const handleCreateShop = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setBusyMsg('Creating shop & admin account...');
     try {
       await callManageUsers('create_shop', {
@@ -134,9 +204,31 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       setAdminFullName('');
       setAdminPassword('');
       setMustChangePw(false);
+      setNotice('Shop and Shop Admin created successfully.');
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create shop.');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleDeleteShop = async (shop: Shop) => {
+    const confirmed = window.confirm(
+      `Delete "${shop.name}" permanently?\nThis deletes the shop, all employees, attendance, khata, sales, and leave records.`,
+    );
+    if (!confirmed) return;
+
+    setBusyMsg(`Deleting ${shop.name}...`);
+    setError(null);
+    setNotice(null);
+    try {
+      await callManageUsers('delete_shop', { shopId: shop.id });
+      if (viewShop?.id === shop.id) setViewShop(null);
+      setNotice(`Shop "${shop.name}" deleted.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete shop.');
     } finally {
       setBusyMsg(null);
     }
@@ -174,28 +266,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to expire shop.');
-    } finally {
-      setBusyMsg(null);
-    }
-  };
-
-  const handleUpdateCreds = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!credTarget) return;
-    setBusyMsg('Updating shop credentials...');
-    setError(null);
-    try {
-      await callManageUsers('update_shop_credentials', {
-        staffId: credTarget.admin.id,
-        username: newAdminUsername.trim() || undefined,
-        newPassword: newAdminPassword || undefined,
-        mustChangePassword: forcePopup,
-      });
-      setCredTarget(null);
-      setNewAdminPassword('');
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update credentials.');
     } finally {
       setBusyMsg(null);
     }
@@ -293,6 +363,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         {error && (
           <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2.5 text-xs text-red-700">
             {error}
+          </div>
+        )}
+        {notice && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs text-emerald-700">
+            {notice}
           </div>
         )}
         {busyMsg && (
@@ -458,10 +533,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     0,
                     Math.ceil((new Date(shop.expires_at).getTime() - Date.now()) / 86400000),
                   );
-                  const shopAdmins = (adminsByShop[shop.id] || []).filter(
-                    (a) => a.role === 'shop_admin',
-                  );
-                  const primaryAdmin = shopAdmins[0];
+                  const allShopStaff = staffByShop[shop.id] || [];
+                  const primaryAdmin = allShopStaff.find((a) => a.role === 'shop_admin');
+                  const empCount = allShopStaff.filter((a) => a.role === 'employee').length;
+                  const ownerCount = allShopStaff.filter((a) => a.role === 'shop_owner').length;
 
                   return (
                     <div
@@ -470,7 +545,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <Building2 className="h-4 w-4 text-brand-600" />
                             <span className="text-sm font-bold text-slate-900">{shop.name}</span>
                             {shop.code && (
@@ -479,9 +554,13 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                               </span>
                             )}
                           </div>
+                          {shop.address && (
+                            <p className="mt-0.5 text-xs text-slate-500">{shop.address}</p>
+                          )}
                           <p className="mt-1 text-xs text-slate-500">
                             Expires: {new Date(shop.expires_at).toLocaleDateString()} ({daysLeft} days
-                            left) • Commission: {shop.default_commission_pct}%
+                            left) • Comm: {shop.default_commission_pct}% • {empCount} Emps,{' '}
+                            {ownerCount} Owners
                           </p>
                           {primaryAdmin && (
                             <p className="text-xs text-slate-600 mt-0.5">
@@ -502,11 +581,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                               : 'bg-red-100 text-red-700'
                           }`}
                         >
-                          {isActive ? 'Active' : 'Expired'}
+                          {isActive ? 'Active' : shop.status === 'suspended' ? 'Suspended' : 'Expired'}
                         </span>
                       </div>
 
                       <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openShopDetails(shop)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-brand-50 border border-brand-200 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View / Edit Shop
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
@@ -522,26 +609,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleExpireShop(shop)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-red-50 border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                            className="inline-flex items-center gap-1 rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
                           >
-                            <ShieldAlert className="h-3.5 w-3.5" /> Expire Access
+                            <ShieldAlert className="h-3.5 w-3.5" /> Expire
                           </button>
                         )}
 
-                        {primaryAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCredTarget({ shop, admin: primaryAdmin });
-                              setNewAdminUsername(primaryAdmin.username);
-                              setNewAdminPassword('');
-                              setForcePopup(true);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-xl bg-slate-100 border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" /> Update Creds / Popup
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteShop(shop)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-red-50 border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
                       </div>
                     </div>
                   );
@@ -674,48 +754,207 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         </div>
       )}
 
-      {/* Update Shop Credentials / Trigger Popup Modal */}
-      {credTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <form onSubmit={handleUpdateCreds} className="w-full max-w-sm rounded-2xl bg-white p-5 space-y-3">
-            <h3 className="text-base font-bold text-slate-900">
-              Update Shop Admin Credentials ({credTarget.shop.name})
-            </h3>
-            <input
-              value={newAdminUsername}
-              onChange={(e) => setNewAdminUsername(e.target.value)}
-              placeholder="Shop Admin Username"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-            />
-            <input
-              type="password"
-              value={newAdminPassword}
-              onChange={(e) => setNewAdminPassword(e.target.value)}
-              placeholder="New Password (leave blank to keep current)"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-            />
-            <label className="flex items-center gap-2 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={forcePopup}
-                onChange={(e) => setForcePopup(e.target.checked)}
-              />
-              Show popup to Shop Admin to update their own credentials on next login
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
+      {/* View & Edit All Shop Details Modal */}
+      {viewShop && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveShopDetails}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Shop Details: {viewShop.name}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Created {new Date(viewShop.created_at).toLocaleDateString()} • ID: {viewShop.id.slice(0, 8)}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setCredTarget(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                onClick={() => setViewShop(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
               >
-                Cancel
+                <X className="h-4 w-4" />
               </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Shop Name *
+                </label>
+                <input
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Shop Code
+                </label>
+                <input
+                  value={editCode}
+                  onChange={(e) => setEditCode(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Address
+                </label>
+                <input
+                  value={editAddress}
+                  onChange={(e) => setEditAddress(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Status
+                </label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as ShopStatus)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="active">Active</option>
+                  <option value="expired">Expired</option>
+                  <option value="suspended">Suspended</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Expiry Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editExpiryDate}
+                  onChange={(e) => setEditExpiryDate(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Default Commission (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="100"
+                  value={editCommission}
+                  onChange={(e) => setEditCommission(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Geofence Radius (m)
+                </label>
+                <input
+                  type="number"
+                  min="10"
+                  value={editGeofence}
+                  onChange={(e) => setEditGeofence(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+              <div className="font-semibold text-slate-700">GPS Location</div>
+              <div className="text-slate-600">
+                {viewShop.latitude != null && viewShop.longitude != null
+                  ? `${viewShop.latitude.toFixed(5)}, ${viewShop.longitude.toFixed(5)}`
+                  : 'Not configured by Shop Admin yet'}
+              </div>
+            </div>
+
+            {editAdminId && (
+              <div className="rounded-xl border border-slate-200 p-3 space-y-2.5">
+                <div className="text-xs font-bold text-slate-800">
+                  Shop Admin Credentials
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={editAdminUsername}
+                    onChange={(e) => setEditAdminUsername(e.target.value)}
+                    placeholder="Admin Username"
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="password"
+                    value={editAdminPassword}
+                    onChange={(e) => setEditAdminPassword(e.target.value)}
+                    placeholder="New Password (optional)"
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={editForcePopup}
+                    onChange={(e) => setEditForcePopup(e.target.checked)}
+                  />
+                  Show popup asking Shop Admin to update credentials on next login
+                </label>
+              </div>
+            )}
+
+            {/* Staff Directory inside Shop */}
+            <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+              <div className="text-xs font-bold text-slate-800">
+                Registered Staff ({(staffByShop[viewShop.id] || []).length})
+              </div>
+              {(staffByShop[viewShop.id] || []).length === 0 ? (
+                <p className="text-xs text-slate-500">No staff records found.</p>
+              ) : (
+                <div className="max-h-36 overflow-y-auto space-y-1">
+                  {(staffByShop[viewShop.id] || []).map((st) => (
+                    <div
+                      key={st.id}
+                      className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs"
+                    >
+                      <span>
+                        <span className="font-semibold text-slate-800">{st.full_name}</span>{' '}
+                        <span className="text-slate-500">(@{st.username})</span>
+                      </span>
+                      <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-600 ring-1 ring-slate-200">
+                        {st.role.replace('_', ' ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
               <button
-                type="submit"
-                className="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white"
+                type="button"
+                onClick={() => void handleDeleteShop(viewShop)}
+                className="inline-flex items-center gap-1 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
               >
-                Save Changes
+                <Trash2 className="h-3.5 w-3.5" /> Delete Shop
               </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setViewShop(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Save All Changes
+                </button>
+              </div>
             </div>
           </form>
         </div>
