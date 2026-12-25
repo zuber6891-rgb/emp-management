@@ -91,11 +91,27 @@ jobs:
         with:
           packages: platform-tools platforms;android-34 build-tools;34.0.0
 
-      - name: Cache Android debug keystore so in-place APK updates keep the same signature
+      - name: Cache persistent Android signing keystore
+        id: debug_cache
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+          path: .android-signing/debug.keystore
+          key: empmanage-debug-keystore-v2
+
+      - name: Ensure persistent debug keystore exists
+        run: |
+          mkdir -p .android-signing
+          if [ ! -f ".android-signing/debug.keystore" ]; then
+            keytool -genkey -v \
+              -keystore .android-signing/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=EmpManage,O=EmpManage,C=US"
+          fi
 
       - name: Install dependencies
         run: npm install
@@ -122,6 +138,7 @@ jobs:
         env:
           VITE_APP_VERSION_CODE: ${{ github.run_number }}
           VITE_APP_VERSION_NAME: 1.0.${{ github.run_number }}
+          ANDROID_DEBUG_KEYSTORE_PATH: ${{ github.workspace }}/.android-signing/debug.keystore
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -144,6 +161,7 @@ jobs:
             ./gradlew assembleDebug --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk ../emp-management.apk
           fi
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs ../emp-management.apk
 
       - name: Upload APK to GitHub Actions Tab
         uses: actions/upload-artifact@v4

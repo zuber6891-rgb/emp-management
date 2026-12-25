@@ -135,15 +135,17 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({ release, onClose
         )}
 
         <div className="space-y-2 pt-1">
-          <button
-            type="button"
-            disabled={downloading}
-            onClick={() => void handleDownload()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
-          >
-            <Download className="h-4 w-4" />
-            {downloading ? `Downloading (${progress}%)...` : 'Update App Now'}
-          </button>
+          {!needsPermission && (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={() => void handleDownload()}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              {downloading ? `Downloading (${progress}%)...` : 'Update App Now'}
+            </button>
+          )}
 
           {!downloading && (
             <>

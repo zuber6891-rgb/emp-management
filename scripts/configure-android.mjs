@@ -73,20 +73,21 @@ public class MainActivity extends BridgeActivity {
   console.log('Registered InAppUpdaterPlugin in MainActivity.java.');
 }
 
-// 4. Update versionCode & versionName in android/app/build.gradle
+// 4. Update versionCode & versionName and lock signing keystore in android/app/build.gradle
 const buildGradlePath = path.resolve('android/app/build.gradle');
 if (fs.existsSync(buildGradlePath)) {
   let gradle = fs.readFileSync(buildGradlePath, 'utf8');
   gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
   gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
 
-  // Optional release signing if keystore is configured via secrets
-  const hasReleaseSigning = Boolean(process.env.ANDROID_KEYSTORE_PATH);
-  if (hasReleaseSigning && !gradle.includes('signingConfigs')) {
+  const releaseKeystorePath = process.env.ANDROID_KEYSTORE_PATH || '';
+  const debugKeystorePath = process.env.ANDROID_DEBUG_KEYSTORE_PATH || '';
+
+  if (releaseKeystorePath && !gradle.includes('signingConfigs')) {
     const signingBlock = `
     signingConfigs {
         release {
-            storeFile file("${process.env.ANDROID_KEYSTORE_PATH.replace(/\\/g, '/')}")
+            storeFile file("${releaseKeystorePath.replace(/\\/g, '/')}")
             storePassword "${process.env.ANDROID_STORE_PASSWORD || ''}"
             keyAlias "${process.env.ANDROID_KEY_ALIAS || ''}"
             keyPassword "${process.env.ANDROID_KEY_PASSWORD || ''}"
@@ -98,6 +99,29 @@ if (fs.existsSync(buildGradlePath)) {
       /release\s*\{/,
       'release {\n            signingConfig signingConfigs.release',
     );
+  } else if (debugKeystorePath && !gradle.includes('signingConfigs')) {
+    if (/buildTypes\s*\{[\s\S]*debug\s*\{/.test(gradle)) {
+      gradle = gradle.replace(
+        /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
+        '$1\n            signingConfig signingConfigs.debug',
+      );
+    } else {
+      gradle = gradle.replace(
+        /buildTypes\s*\{/,
+        'buildTypes {\n        debug {\n            signingConfig signingConfigs.debug\n        }',
+      );
+    }
+    const signingBlock = `
+    signingConfigs {
+        debug {
+            storeFile file("${debugKeystorePath.replace(/\\/g, '/')}")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
+    buildTypes {`;
+    gradle = gradle.replace(/\n\s*buildTypes\s*\{/, signingBlock);
   }
 
   fs.writeFileSync(buildGradlePath, gradle, 'utf8');
