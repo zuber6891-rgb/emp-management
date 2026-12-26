@@ -11,7 +11,7 @@ import {
   ShoppingBag,
   Wallet,
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { getErrorMessage, supabase } from '../lib/supabase';
 import {
   computeEmployeeAccountBalance,
   computeSalesSummary,
@@ -118,7 +118,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setSales((salesRes.data as SalesEntry[]) || []);
       setLeaves((leaveRes.data as LeaveRequest[]) || []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load data.');
+      setError(getErrorMessage(err, 'Failed to load data.'));
     } finally {
       setLoading(false);
     }
@@ -247,7 +247,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setNotice('Login time + selfie sent to Shop Manager for approval!');
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Check-in failed.');
+      setError(getErrorMessage(err, 'Check-in failed.'));
     } finally {
       setSubmittingCheckIn(false);
     }
@@ -276,7 +276,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setNotice('Logout time recorded!');
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Check-out failed.');
+      setError(getErrorMessage(err, 'Check-out failed.'));
     }
   };
 
@@ -320,7 +320,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setNotice('Sales entry submitted for admin approval!');
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to submit sale.');
+      setError(getErrorMessage(err, 'Failed to submit sale.'));
     }
   };
 
@@ -345,7 +345,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setNotice('Leave request sent to Shop Manager/Owner for approval!');
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to request leave.');
+      setError(getErrorMessage(err, 'Failed to request leave.'));
     }
   };
 
